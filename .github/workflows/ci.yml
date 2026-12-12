@@ -1,0 +1,104 @@
+name: Build, test and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Build and test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install locked dependencies, type-check and build
+        run: docker build --target build --tag oikonomia-build .
+      - name: Run tests
+        run: docker run --rm oikonomia-build npm test
+      - name: Verify 10,000 agents and tasks
+        run: docker run --rm oikonomia-build npm run benchmark
+      - name: Package production image
+        run: |
+          docker build --tag oikonomia:${{ matrix.arch }} \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Check production server, API and native inference engine
+        run: |
+          export OIKONOMIA_TOKEN
+          OIKONOMIA_TOKEN=$(openssl rand -hex 32)
+          docker run -d --name app -p 127.0.0.1:3000:3000 -e OIKONOMIA_TOKEN oikonomia:${{ matrix.arch }}
+          trap 'docker logs app; docker rm -f app' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/ | grep -q 'id="root"'
+          curl -fsS -H "Authorization: Bearer $OIKONOMIA_TOKEN" \
+            "http://127.0.0.1:3000/api/state?day=$(date -u +%F)" | jq -e '.counts.agents > 0 and (.spaces | length > 0)'
+          docker exec app node -e "import {getLlama} from 'node-llama-cpp'; await getLlama({gpu:false,build:'never'})"
+      - name: Export tested image
+        if: github.ref == 'refs/heads/main'
+        run: docker save -o "${{ matrix.arch }}.tar" oikonomia:${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    name: Publish to GitHub Packages
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: publish-main
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify multi-platform image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          revision="$image:sha-$GITHUB_SHA"
+          for arch in amd64 arm64; do
+            docker load -i "$arch.tar"
+            docker tag "oikonomia:$arch" "$revision-$arch"
+            docker push "$revision-$arch"
+          done
+          tags=(--tag "$revision")
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            tags+=(--tag "$image:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$revision-amd64" "$revision-arm64"
+          docker buildx imagetools inspect "$revision" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          echo "Published \`$revision\` for Linux AMD64 and ARM64." >> "$GITHUB_STEP_SUMMARY"
