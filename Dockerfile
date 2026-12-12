@@ -23,4 +23,4 @@ COPY --chown=node:node server/ ./server/
 COPY --chown=node:node scripts/model.ts ./scripts/model.ts
 USER node
 EXPOSE 3000
-CMD ["node", "--use-system-ca", "--use-env-proxy", "server/main.ts"]
+CMD ["node", "--use-env-proxy", "server/main.ts"]
