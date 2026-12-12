@@ -1192,6 +1192,12 @@ textarea {
   position: relative;
   min-width: 210px;
 }
+.form-grid .picker {
+  min-width: 0;
+}
+.form-grid .pick-trigger {
+  font-size: 13px;
+}
 .pick-trigger {
   display: flex;
   align-items: center;

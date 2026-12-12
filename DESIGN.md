@@ -52,7 +52,7 @@ Mobile operating systems restrict [background work on Android](https://developer
 
 ## Scale and boundaries
 
-The benchmark uses an isolated on-disk SQLite database and HTTP requests to the same handlers used by the UI. In an example Linux x64 run with Node 24, importing 10,000 agents and 10,000 tasks took 1.58 seconds. The dashboard returned eight tasks in 54 ms at the 95th percentile across 20 requests. Search took 57 ms for a task and 8 ms for an agent at the same percentile. Previewing and assigning all 10,000 tasks took 285 ms. Results vary with hardware and record size.
+The benchmark uses an isolated on-disk SQLite database and HTTP requests to the same handlers used by the UI. In a Linux x64 run with Node 24, importing 10,000 agents and 10,000 tasks across a simulated phone, desktop and server took 1.47 seconds. The dashboard returned eight tasks in 54 ms at the 95th percentile across 20 requests. Filtering by destination took under 9 ms at that percentile. Previewing and assigning 10,000 tasks to 10,000 distinct agents took 379 ms. The benchmark checks that each simulated device claims the correct task and can submit a draft for review. Results vary with hardware and record size.
 
 A headless Chromium check also queued 10,000 tasks across 10,000 agents with dispatch paused. A separate test ran the local Qwen model, reviewed and approved a checklist, reloaded and reopened the saved result. Provider adapter tests use mock HTTP responses. The scale measurements cover management and queueing. Inference throughput depends on the configured model, hardware, provider and review limits.
 

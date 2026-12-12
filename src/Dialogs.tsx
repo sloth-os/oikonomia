@@ -233,47 +233,47 @@ function TaskForm({ task, day, agent }: Extract<Overlay, { type: 'edit' }>) {
             {options(targets)}
           </select>
         </label>
+        <label>
+          Run on
+          <select
+            value={deviceId || ''}
+            onChange={(e) => {
+              const id = Number(e.target.value) || null
+              setDevice(id)
+              if (id && selected?.model !== 'local') assign(null)
+              allow(0)
+            }}
+          >
+            <option value="">Workspace server</option>
+            {state.devices.map((d) => (
+              <option value={d.id} key={d.id}>
+                {d.name} · {d.kind}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="field">
+          Assign to
+          <AgentPicker
+            id={agentId}
+            scenario={scenario}
+            localOnly={!!deviceId}
+            set={(a) => {
+              assign(a?.id ?? null)
+              allow(0)
+            }}
+          />
+        </div>
       </div>
-      <label>
-        Run on
-        <select
-          value={deviceId || ''}
-          onChange={(e) => {
-            const id = Number(e.target.value) || null
-            setDevice(id)
-            if (id && selected?.model !== 'local') assign(null)
-            allow(0)
-          }}
-        >
-          <option value="">Workspace server · cloud or self-hosted</option>
-          {state.devices.map((d) => (
-            <option value={d.id} key={d.id}>
-              {d.name} · {d.kind}
-            </option>
-          ))}
-        </select>
-        {!state.devices.length && (
-          <small>Connect a phone or desktop with the native app to run tasks there.</small>
-        )}
-        {device && (
-          <small>
-            Open Oikonomia on {device.name} to work manually or run Local Qwen.{' '}
-            {device.installed ? '' : 'Download Qwen there before running an agent.'}
-          </small>
-        )}
-      </label>
-      <div className="field">
-        Assign to
-        <AgentPicker
-          id={agentId}
-          scenario={scenario}
-          localOnly={!!deviceId}
-          set={(a) => {
-            assign(a?.id ?? null)
-            allow(0)
-          }}
-        />
-      </div>
+      {!state.devices.length && (
+        <small>Connect a phone or desktop with the native app to run tasks there.</small>
+      )}
+      {device && (
+        <small>
+          Open Oikonomia on {device.name} to work manually or run Local Qwen.{' '}
+          {device.installed ? '' : 'Download Qwen there before running an agent.'}
+        </small>
+      )}
       {!deviceId && selected && !state.ready[selected.model] && (
         <p className="notice">
           Configure {providerNames[selected.model]} in Usage & limits to run this agent.

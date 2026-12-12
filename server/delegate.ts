@@ -17,17 +17,30 @@ type Member = Pick<Agent, 'name' | 'id' | 'model' | 'specialty'> & { capacity: n
 
 // Use one round-robin pool per specialty, starting with the least loaded member.
 // Generalists handle work that has no available specialist.
-function pool() {
-  const agents: Member[] = []
-  let cursor = 0
+function pool(ready: Record<Provider, boolean>) {
+  // Keep one turn per agent across every destination. Two cursors let a device
+  // skip Ollama without consuming or reordering that agent's turn on the server.
+  type Turn = { agent: Member; order: number }
+  const local: Turn[] = []
+  const ollama: Turn[] = []
+  let qwenCursor = 0,
+    ollamaCursor = 0,
+    order = 0
+  function add(agent: Member) {
+    const turns = agent.model === 'local' ? local : ollama
+    turns.push({ agent, order: order++ })
+  }
   return {
-    agents,
-    take() {
-      // A Qwen agent can be in both the server and device pools.
-      while (agents[cursor]?.capacity === 0) cursor++
-      const agent = agents[cursor++]
-      if (!agent) return
-      if (--agent.capacity > 0) agents.push(agent)
+    add,
+    take(deviceId: number | null) {
+      const qwen = deviceId || ready.local ? local[qwenCursor] : undefined
+      const other = !deviceId && ready.ollama ? ollama[ollamaCursor] : undefined
+      if (!qwen && !other) return
+      const agent =
+        other && (!qwen || other.order < qwen.order)
+          ? ollama[ollamaCursor++].agent
+          : local[qwenCursor++].agent
+      if (--agent.capacity > 0) add(agent)
       return agent
     },
   }
@@ -52,19 +65,14 @@ export function delegate(db: Store, input: Input, ready: Record<Provider, boolea
   const groups = new Map<string, ReturnType<typeof pool>>()
   for (const agent of agents) {
     if (agent.capacity < 1) continue
-    function include(key: string) {
-      if (!groups.has(key)) groups.set(key, pool())
-      groups.get(key)!.agents.push(agent)
-    }
-    if (ready[agent.model]) include(agent.specialty)
-    if (agent.model === 'local') include('device-' + agent.specialty)
+    if (!groups.has(agent.specialty)) groups.set(agent.specialty, pool(ready))
+    groups.get(agent.specialty)!.add(agent)
   }
 
   const matches: { task: Candidate; agent: Member }[] = []
   const hash = createHash('sha256')
   for (const task of tasks) {
-    const prefix = task.deviceId ? 'device-' : ''
-    const agent = groups.get(prefix + task.scenario)?.take() || groups.get(prefix + 'General')?.take()
+    const agent = groups.get(task.scenario)?.take(task.deviceId) || groups.get('General')?.take(task.deviceId)
     if (!agent) continue
     matches.push({ task, agent })
     hash.update(JSON.stringify([task.id, task.version, agent.id, agent.model, agent.name]))

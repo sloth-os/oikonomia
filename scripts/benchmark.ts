@@ -54,6 +54,11 @@ async function measure(path: string, check: (result: any) => void) {
 
 try {
   const day = dayKey()
+  const phone = { key: 'a'.repeat(64), kind: 'phone', name: 'Phone', installed: true }
+  const desktop = { key: 'b'.repeat(64), kind: 'desktop', name: 'Desktop', installed: true }
+  const phoneId = (await request('devices', phone)).id
+  const desktopId = (await request('devices', desktop)).id
+  const destinations = [null, phoneId, desktopId]
   const workers = Array.from({ length: 10000 }, (_, i) => ({
     name: 'Assistant ' + i,
     role: 'Help plan daily work.',
@@ -64,6 +69,7 @@ try {
   assert.equal(agents.count, 10000)
   const rows = Array.from({ length: 10000 }, (_, i) => ({
     title: 'Task ' + i,
+    deviceId: destinations[i % destinations.length],
     agentId: agents.first + i,
     spaceId: (i % 5) + 1,
     due: day + 'T10:00',
@@ -82,6 +88,12 @@ try {
   await measure('tasks?page=400', (r) => assert.equal(r.items.at(-1).agentName, 'Assistant 9999'))
   await measure('tasks?q=Task%209999', (r) => assert.equal(r.items[0].id, tasks.last))
   await measure('agents?q=Assistant%209999', (r) => assert.equal(r.items[0].id, agents.last))
+  for (const destination of destinations) {
+    await measure('tasks?device=' + (destination ?? 0), (r) => {
+      assert.equal(r.total, destination === null ? 3334 : 3333)
+      for (const task of r.items) assert.equal(task.deviceId, destination)
+    })
+  }
   const selected = await request('tasks?limit=100')
   const action = await request('actions', { tasks: selected.items, action: 'complete' })
   assert.equal(action.count, 100)
@@ -93,10 +105,25 @@ try {
   assert.equal(plan.count, 10000)
   const matched = await request('delegate', { filter: {}, mode: 'assign', limit: 10000, hash: plan.hash })
   assert.equal(matched.count, 10000)
+  assert.equal(matched.agents, 10000)
   assert.equal((await request('tasks?agent=0')).total, 0)
   console.log(
     `Previewed and assigned ${matched.count} tasks across ${matched.agents} agents in ${Math.round(performance.now() - matchStart)} ms`,
   )
+  // Queue both devices without running a model on the benchmark host.
+  db.run("UPDATE tasks SET status='queued' WHERE deviceId IS NOT NULL")
+  queue.pump()
+  assert.equal((await request('tasks?status=running')).total, 0)
+  for (const [device, title] of [
+    [phone, 'Task 1'],
+    [desktop, 'Task 2'],
+  ] as const) {
+    const { job } = await request('devices/claim', device)
+    assert.equal(job.title, title)
+    await request('devices/finish', { key: device.key, runId: job.runId, text: 'Benchmark result' })
+  }
+  assert.equal((await request('tasks?status=review')).total, 2)
+  console.log('Verified separate server, phone and desktop queues, claims and results.')
 } finally {
   server.close()
   db.db.close()
