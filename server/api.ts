@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import express, { type ErrorRequestHandler } from 'express'
 import { z } from 'zod'
 import {
@@ -9,6 +10,7 @@ import {
   targets,
   type Activity,
   type Agent,
+  type Device,
 } from '../shared.ts'
 import { activitySelect, Problem, Store } from './store.ts'
 import {
@@ -19,11 +21,23 @@ import {
   listOptions,
   taskInput,
   taskList,
+  validateRoute,
 } from './tasks.ts'
 import { delegate, delegationInput } from './delegate.ts'
 import { Queue, utcStart } from './queue.ts'
 
 const name = z.string().trim().min(1).max(64)
+const identity = z.object({
+  key: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .transform((key) => createHash('sha256').update(key).digest('hex')),
+})
+const register = identity.extend({ name, kind: z.enum(['phone', 'desktop']), installed: z.boolean() })
+const report = identity.extend({
+  runId: z.number().int().positive(),
+  text: z.string().trim().min(1).max(100000).nullable(),
+})
 const number = (max = 100000000) => z.number().int().min(1).max(max)
 const id = z.coerce.number().int().positive()
 const agentInput = z.object({
@@ -105,6 +119,43 @@ export function api(db: Store, queue: Queue) {
       return res.status(415).json({ error: 'Send JSON.' })
     next()
   })
+  // Device keys bind jobs to an installation. All routes still require workspace authentication.
+  router.post('/devices', (req, res) => {
+    const { key, name, kind, installed } = register.parse(req.body)
+    const device = db.one<Device>(
+      `INSERT INTO devices(name,kind,installed,lastSeen,digest) VALUES(?,?,?,?,?)
+      ON CONFLICT(digest) DO UPDATE SET name=excluded.name,lastSeen=excluded.lastSeen,installed=excluded.installed
+      WHERE devices.kind=excluded.kind RETURNING id,name,kind,lastSeen,installed`,
+      name,
+      kind,
+      +installed,
+      Date.now(),
+      key,
+    )
+    if (!device) throw new Problem('This installation belongs to a different device type.', 409)
+    res.json(device)
+  })
+  function touchDevice(digest: string) {
+    const device = db.one<Pick<Device, 'id' | 'installed'>>(
+      'UPDATE devices SET lastSeen=? WHERE digest=? RETURNING id,installed',
+      Date.now(),
+      digest,
+    )
+    if (!device) throw new Problem('Connect this device first.', 403)
+    return device
+  }
+  router.post('/devices/claim', (req, res) => {
+    const device = touchDevice(identity.parse(req.body).key)
+    if (!device.installed) throw new Problem('Download Qwen on this device first.', 409)
+    res.json({ job: queue.pull(device.id) })
+  })
+  router.post('/devices/finish', (req, res) => {
+    const { key, runId, text } = report.parse(req.body)
+    const device = touchDevice(key)
+    queue.finishDevice(device.id, runId, text)
+    res.json({ ok: true })
+    setImmediate(() => queue.pump())
+  })
   router.get('/state', (req, res) => {
     res.json({ ...db.summary(z.iso.date().parse(req.query.day)), ready: queue.ready() })
   })
@@ -141,6 +192,8 @@ export function api(db: Store, queue: Queue) {
     const input = taskInput.parse(req.body)
     db.transaction(() => {
       const current = editableTask(db, taskId, number().parse(req.body.version))
+      if (req.body.deviceId === undefined) input.deviceId = current.deviceId
+      validateRoute(db, input)
       db.update('tasks', taskId, {
         ...input,
         version: current.version + 1,
@@ -179,6 +232,11 @@ export function api(db: Store, queue: Queue) {
         if (db.one("SELECT 1 FROM tasks WHERE agentId=? AND status IN ('queued','running')", agentId)) {
           throw new Problem('Stop queued and running tasks before switching models.')
         }
+        if (
+          data.model !== 'local' &&
+          db.one("SELECT 1 FROM tasks WHERE agentId=? AND deviceId IS NOT NULL AND status!='done'", agentId)
+        )
+          throw new Problem('Reassign this agent’s device tasks before switching models.')
         db.run('UPDATE tasks SET cloud=0,version=version+1 WHERE agentId=?', agentId)
       }
       db.update('agents', agentId, data)
@@ -247,7 +305,7 @@ export function api(db: Store, queue: Queue) {
     } else if (error.errcode === 2067) {
       res.status(409).json({ error: 'That name is already taken.' })
     } else if (error.errcode === 787) {
-      res.status(400).json({ error: 'Check the space, goal and agent IDs.' })
+      res.status(400).json({ error: 'Check the space, goal, agent and device IDs.' })
     } else {
       console.error(error)
       res.status(500).json({ error: 'Could not complete the request.' })

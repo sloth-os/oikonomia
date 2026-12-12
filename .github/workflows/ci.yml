@@ -63,9 +63,88 @@ jobs:
           overwrite: true
           retention-days: 1
 
+
+  native:
+    name: Native app (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: android
+            runner: ubuntu-24.04
+          - target: windows
+            runner: windows-2025
+          - target: macos
+            runner: macos-26
+          - target: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: native
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - name: Install locked packages and prepare platform projects
+        run: |
+          flutter pub get --enforce-lockfile
+          dart tool/platforms.dart
+      - name: Check source and test phone and desktop layouts
+        if: matrix.target == 'linux'
+        run: |
+          dart format --output=none --set-exit-if-changed lib test tool
+          dart analyze --fatal-infos lib test tool
+          flutter test --no-pub --reporter expanded
+      - name: Build Android ARM64 test APK
+        if: matrix.target == 'android'
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk oikonomia-android-arm64.apk
+      - name: Build Linux desktop
+        if: matrix.target == 'linux'
+        run: |
+          flutter build linux --release
+          tar -czf oikonomia-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+      - name: Build Windows desktop
+        if: matrix.target == 'windows'
+        run: |
+          flutter build windows --release
+          7z a oikonomia-windows-x64.zip ./build/windows/x64/runner/Release/*
+      - name: Build macOS desktop
+        if: matrix.target == 'macos'
+        run: |
+          flutter build macos --release
+          ditto -c -k --keepParent build/macos/Build/Products/Release/oikonomia.app oikonomia-macos.zip
+      - name: Build unsigned iOS app
+        if: matrix.target == 'ios'
+        run: |
+          flutter build ios --release --no-codesign
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app oikonomia-ios-unsigned.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.target }}
+          path: native/oikonomia-*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
   publish:
     name: Publish to GitHub Packages
-    needs: verify
+    needs: [verify, native]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

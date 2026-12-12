@@ -1,0 +1,14 @@
+.dart_tool/
+.flutter-plugins*
+.metadata
+.idea/
+*.iml
+build/
+coverage/
+# Generated from the pinned Flutter SDK via tool/platforms.dart
+android/
+ios/
+linux/
+macos/
+windows/
+assets/

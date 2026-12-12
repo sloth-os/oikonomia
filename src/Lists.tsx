@@ -43,8 +43,10 @@ const pageSize = 25
 export function AgentPicker({
   scenario,
   id,
+  localOnly = false,
   set,
 }: {
+  localOnly?: boolean
   scenario?: Scenario
   id: number | null
   set: (agent: Agent | null) => void
@@ -54,7 +56,9 @@ export function AgentPicker({
   const text = useDebounce(search)
   const { data: agents } = useData<Page<Agent>>(
     open
-      ? `agents?limit=10&enabled=1&q=${encodeURIComponent(text)}` + (scenario ? '&specialty=' + scenario : '')
+      ? `agents?limit=10&enabled=1&q=${encodeURIComponent(text)}` +
+          (scenario ? '&specialty=' + scenario : '') +
+          (localOnly ? '&model=local' : '')
       : null,
   )
   const { data: current } = useData<Page<Agent>>(id ? 'agents?selected=' + id : null)
@@ -192,7 +196,11 @@ function TaskTable({ filter, limit = pageSize }: { filter: Query; limit?: number
         <div className="bulk toolbar">
           {assigning ? (
             <>
-              <AgentPicker id={agentId} set={(a) => choose(a?.id || null)} />
+              <AgentPicker
+                localOnly={selected.some((t) => t.deviceId)}
+                id={agentId}
+                set={(a) => choose(a?.id || null)}
+              />
               <button className="btn" onClick={() => run('assign')}>
                 Confirm assignment
               </button>
@@ -325,6 +333,21 @@ export function Tasks() {
             {Object.entries(states).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
+              </option>
+            ))}
+          </select>
+        )}
+        {state.devices.length > 0 && (
+          <select
+            aria-label="Run on"
+            value={filter.device || ''}
+            onChange={(e) => setField('device', e.target.value)}
+          >
+            <option value="">All destinations</option>
+            <option value="0">Workspace server</option>
+            {state.devices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
               </option>
             ))}
           </select>

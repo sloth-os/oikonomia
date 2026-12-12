@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Check, Cpu, Save } from 'lucide-react'
+import { Check, Cpu, Save, Smartphone, Monitor } from 'lucide-react'
 import { providerNames, providers, scenarios, targets, type Provider, type Settings } from '../shared.ts'
-import { api, number, useApp } from './common'
+import { api, number, useApp, timeAgo } from './common'
 
 function Numeric({
   label,
@@ -73,6 +73,26 @@ export function Preferences() {
           </button>
         </div>
       </form>
+      <section className="panel section-card">
+        <h2>Phones & desktops</h2>
+        <p>
+          Open the native app and connect to <strong>{location.origin}</strong> with your workspace token.
+          Choose a device under Run on when creating a task.
+        </p>
+        {state.devices.map((d) => (
+          <div key={d.id} className="inline">
+            {d.kind === 'phone' ? <Smartphone size={20} /> : <Monitor size={20} />}
+            <strong>{d.name}</strong>
+            <small>
+              {d.installed ? 'Qwen installed' : 'Manual tasks only'} · Last seen {timeAgo(d.lastSeen)}
+            </small>
+          </div>
+        ))}
+        <p>
+          Assigned tasks wait for that device. Task details and results sync through this workspace. Use an
+          HTTPS address when connecting from another machine.
+        </p>
+      </section>
       {state.counts.samples > 0 && (
         <section className="panel section-card">
           <h2>Demo workspace</h2>
@@ -116,8 +136,8 @@ export function Preferences() {
           control sending messages and making changes in other apps.
         </p>
         <p>
-          Tasks use local processing by default. Cloud models require permission on each task. Daily
-          allowances reset at midnight UTC.
+          Tasks run on the workspace server unless assigned to a device. External AI providers require
+          permission on each task. Daily allowances reset at midnight UTC.
         </p>
       </section>
       {sessionStorage.getItem('workspaceToken') && (

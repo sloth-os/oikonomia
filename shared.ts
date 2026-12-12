@@ -6,7 +6,7 @@ export const spaceIcons = ['Briefcase', 'House', 'Heart', 'Wallet', 'Book', 'Pla
 export const colors = ['blue', 'purple', 'rose', 'green', 'amber', 'cyan', 'indigo', 'orange'] as const
 export const providers = ['local', 'ollama', 'openai', 'anthropic'] as const
 export const providerNames = {
-  local: 'On device',
+  local: 'Local Qwen',
   ollama: 'Ollama',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
@@ -36,7 +36,15 @@ export type AgentInput = {
   enabled: number
 }
 export type Agent = AgentInput & { id: number; assignments: number; runs: number; busy: number }
+export type Device = {
+  id: number
+  name: string
+  kind: 'phone' | 'desktop'
+  lastSeen: number
+  installed: number
+}
 export type TaskInput = {
+  deviceId: number | null
   title: string
   notes: string
   priority: (typeof priorities)[number]
@@ -55,6 +63,7 @@ export type Task = TaskInput & {
   result: string
   reason: string
   version: number
+  deviceName: string | null
   agentName: string | null
   avatar: number | null
   model: Provider | null
@@ -108,6 +117,7 @@ export type Activity = {
 }
 export type Usage = { model: Provider; runs: number; used: number; reserved: number; failures: number }
 export type Summary = {
+  devices: Device[]
   settings: Settings
   ready: Record<Provider, boolean>
   spaces: Space[]

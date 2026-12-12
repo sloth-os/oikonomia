@@ -1,6 +1,6 @@
 # Oikonomia
 
-A single-user task manager with AI delegation for work and personal projects. The same responsive web app runs on a desktop or phone. One Node server stores the workspace in SQLite and runs the agents.
+A single-user task manager with AI delegation for work and personal projects. Choose where each task runs in the web dashboard or [native app](native/README.md). One Node server coordinates the queue and stores the workspace in SQLite. Android, iOS, Linux, macOS and Windows clients can execute Qwen directly on their own CPUs.
 
 ## Start
 
@@ -32,6 +32,20 @@ docker run --rm -p 127.0.0.1:3000:3000 -v oikonomia-data:/data -e OIKONOMIA_TOKE
 
 The named volume stores the database and model across upgrades. Skip the model installation for cloud-only use and pass the relevant provider variables with `-e`.
 
+## Choose where work happens
+
+| Run on | Example | Execution |
+| --- | --- | --- |
+| Phone | Turn notes into a shopping checklist | Work manually or start Qwen in the foreground |
+| Desktop | Draft a brief from meeting notes | Start the worker in the desktop app |
+| Workspace server | Process a backlog while your laptop sleeps | Keep the server running on your cloud host or own computer. Choose Qwen, Ollama or an authorized external provider |
+
+1. Set up the server over HTTPS for cross-device access. Open the [native app](native/README.md) on each device, enter the workspace URL and token, and choose a unique name. Check **Settings → Phones & desktops** on the web.
+2. Select **Run on** when creating a task. Choose **Myself** or a **Local Qwen** agent for a device. Choose **Save & queue** to request a draft.
+3. For local AI, select **Download model** once on the chosen device and then **Start worker**. Keep the app open. Under **Here**, choose **In review** to inspect and approve the draft. The same draft appears in **Approvals** on the web.
+
+Task inputs and drafts sync with the server. Device selection controls where inference happens. No device task falls back to another machine. The server needs no model download for device-only use. See the [native build and signing guide](native/README.md) for packages, operating system support and test instructions.
+
 ## Manage work
 
 1. Capture an item with **New task**. Choose a space, priority, due time and optional goal. Add the information the agent should use, including any source text. For repeating tasks, completion creates the next occurrence.
@@ -49,14 +63,14 @@ Set environment variables in the server process. Restart the server after changi
 
 | Provider | Setup | Task data |
 | --- | --- | --- |
-| On device | `npm run model:install` | Inference on the Node server |
+| Local Qwen | `npm run model:install` on the server or **Download model** in a native app | Inference on the selected machine |
 | Ollama | Install and serve a local model on port 11434. Set `OIKONOMIA_OLLAMA=1` and select its name in Usage & limits | The server trusts this Ollama instance as local. Use a local model with Ollama cloud disabled |
 | OpenAI | Set `OPENAI_API_KEY` and choose a Chat Completions model | Explicit task permission required |
 | Anthropic | Set `ANTHROPIC_API_KEY` and choose a Messages model | Explicit task permission required |
 
 Each provider has one configurable model slot. Quotas are workspace policies. Use limits compatible with your account. **Configured** indicates the server found a file, an enable flag or a key. A successful run verifies provider access. The prompt contains the agent role, scenario instructions, task title, notes, linked goal, due time and requested format.
 
-The server defaults to `127.0.0.1`. For several devices, run the production build behind HTTPS, preserve the original Host header, and set `OIKONOMIA_TOKEN` to a long random secret (at least 24 characters). Set `HOST` and `PORT` for the intended listener. The browser stores the workspace token in session storage. Use the browser's install or Add to Home Screen option where available. All clients need a connection to the same server.
+The server defaults to `127.0.0.1`. For several devices, run the production build behind HTTPS, preserve the original Host header, and set `OIKONOMIA_TOKEN` to a long random secret (at least 24 characters). Set `HOST` and `PORT` for the intended listener. The browser stores the workspace token in session storage. Native clients hold the token in memory until disconnected. All clients need a connection to the same server for synchronization.
 
 Workspace data and local weights live under `.data/`, excluded from Git. Set `OIKONOMIA_DATA` to select another directory. To back up, stop the server and copy the directory, including SQLite sidecar files. Model weights can be reinstalled.
 
@@ -76,7 +90,7 @@ Use **Agents → Import** or **Tasks → Import**. Each file is a JSON array wit
 ]
 ```
 
-The import dialog lists space IDs. Omit `agentId` for automatic matching later. The authenticated endpoints `GET /api/agents?page=1&limit=100` and `GET /api/state?day=2027-01-11` return agent, goal and space IDs. Imported tasks start as to-dos with cloud consent off.
+The import dialog lists space IDs. Optionally set `deviceId` to an ID from the `devices` list in the workspace state. Omit it to run on the server. Omit `agentId` for automatic matching later. The authenticated endpoints `GET /api/agents?page=1&limit=100` and `GET /api/state?day=2027-01-11` return agent, goal and space IDs. Imported tasks start as to-dos with cloud consent off.
 
 ## Verify
 

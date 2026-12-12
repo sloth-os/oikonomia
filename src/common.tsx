@@ -224,6 +224,12 @@ export function TaskRow({
           <span className="metadata">
             <SpaceIcon space={space} size={13} />
             {space.name}
+            {task.deviceName && (
+              <>
+                {' '}
+                <b>·</b> {task.deviceName}
+              </>
+            )}
             {task.due && (
               <>
                 <b>·</b>
@@ -240,7 +246,7 @@ export function TaskRow({
     </div>
   )
 }
-function timeAgo(timestamp: number) {
+export function timeAgo(timestamp: number) {
   const mins = Math.max(0, Math.floor((Date.now() - timestamp) / 60000))
   if (mins === 0) return 'Just now'
   if (mins < 60) return mins + 'm ago'

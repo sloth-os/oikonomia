@@ -103,13 +103,18 @@ function TaskForm({ task, day, agent }: Extract<Overlay, { type: 'edit' }>) {
   const [scenario, select] = useState<TaskInput['scenario']>(
     task?.scenario || (agent?.specialty !== 'General' && agent?.specialty) || 'Plan',
   )
+  const [deviceId, setDevice] = useState(task ? task.deviceId : Number(query.device) || null)
+  const device = state.devices.find((d) => d.id === deviceId)
   const [cloud, allow] = useState(task?.cloud || 0)
   const { data } = useData<Page<Agent>>(agentId ? 'agents?selected=' + agentId : null)
   const selected = data?.items[0]
   const remote = selected && isRemote(selected.model)
   const [target, setTarget] = useState<TaskInput['target']>(task?.target || 'Checklist')
   const localOnly = state.settings.localTargets.includes(target)
-  const runEnabled = selected?.enabled && state.ready[selected.model] && (!remote || (!localOnly && cloud))
+  const runEnabled =
+    selected?.enabled &&
+    (deviceId ? selected.model === 'local' : state.ready[selected.model]) &&
+    (!remote || (!localOnly && cloud))
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
@@ -121,6 +126,7 @@ function TaskForm({ task, day, agent }: Extract<Overlay, { type: 'edit' }>) {
       due: date ? date + 'T' + (form.get('time') || '09:00') : '',
       scenario,
       agentId,
+      deviceId,
       target,
       cloud: remote && !localOnly ? cloud : 0,
       version: task?.version,
@@ -228,18 +234,47 @@ function TaskForm({ task, day, agent }: Extract<Overlay, { type: 'edit' }>) {
           </select>
         </label>
       </div>
+      <label>
+        Run on
+        <select
+          value={deviceId || ''}
+          onChange={(e) => {
+            const id = Number(e.target.value) || null
+            setDevice(id)
+            if (id && selected?.model !== 'local') assign(null)
+            allow(0)
+          }}
+        >
+          <option value="">Workspace server · cloud or self-hosted</option>
+          {state.devices.map((d) => (
+            <option value={d.id} key={d.id}>
+              {d.name} · {d.kind}
+            </option>
+          ))}
+        </select>
+        {!state.devices.length && (
+          <small>Connect a phone or desktop with the native app to run tasks there.</small>
+        )}
+        {device && (
+          <small>
+            Open Oikonomia on {device.name} to work manually or run Local Qwen.{' '}
+            {device.installed ? '' : 'Download Qwen there before running an agent.'}
+          </small>
+        )}
+      </label>
       <div className="field">
         Assign to
         <AgentPicker
           id={agentId}
           scenario={scenario}
+          localOnly={!!deviceId}
           set={(a) => {
             assign(a?.id ?? null)
             allow(0)
           }}
         />
       </div>
-      {selected && !state.ready[selected.model] && (
+      {!deviceId && selected && !state.ready[selected.model] && (
         <p className="notice">
           Configure {providerNames[selected.model]} in Usage & limits to run this agent.
         </p>
@@ -259,7 +294,7 @@ function TaskForm({ task, day, agent }: Extract<Overlay, { type: 'edit' }>) {
           agentId ? (
             <button type="submit" value="run" disabled={saving || !runEnabled} className="btn">
               <Play size={14} />
-              Save & run
+              {deviceId ? 'Save & queue' : 'Save & run'}
             </button>
           ) : null
         }
@@ -330,7 +365,7 @@ function Detail({ id }: { id: number }) {
           <strong>{t.agentName || state.settings.owner}</strong>
           <small>
             {t.model ? state.settings.models[t.model].name + ' · ' : ''}
-            {t.scenario} · {t.target}
+            {t.scenario} · {t.target} · {t.deviceName ?? 'Workspace server'}
           </small>
         </div>
       </div>
@@ -345,7 +380,9 @@ function Detail({ id }: { id: number }) {
             ? 'Runs are paused in Usage & limits.'
             : state.counts.reviews + state.counts.running >= state.settings.reviewLimit
               ? 'Review limit reached. Complete pending approvals to release capacity.'
-              : 'Waiting for an available agent and model capacity.'}
+              : t.deviceName
+                ? 'Waiting for ' + t.deviceName + '. Open the native app and start its worker.'
+                : 'Waiting for an available agent and model capacity.'}
         </p>
       )}
       {t.result && (
@@ -437,7 +474,7 @@ function Detail({ id }: { id: number }) {
                   onClick={() => doAction('run')}
                 >
                   <Play size={15} />
-                  Run agent
+                  {t.deviceId ? 'Queue on device' : 'Run agent'}
                 </button>
               )}
             </>

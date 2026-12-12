@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import {
   defaults,
   type Activity,
+  type Device,
   type Goal,
   type Settings,
   type Space,
@@ -18,8 +19,8 @@ export class Problem extends Error {
   }
 }
 
-export const taskSelect = `SELECT t.*, a.name agentName, a.avatar, a.model FROM tasks t
-  LEFT JOIN agents a ON t.agentId=a.id`
+export const taskSelect = `SELECT t.*, a.name agentName, a.avatar, a.model, d.name deviceName FROM tasks t
+  LEFT JOIN agents a ON t.agentId=a.id LEFT JOIN devices d ON t.deviceId=d.id`
 export const activitySelect = `SELECT e.*, a.name agentName, a.avatar FROM activity e
   LEFT JOIN agents a ON a.id=e.agentId`
 export const priorityOrder = `CASE t.priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END`
@@ -37,6 +38,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS goals (id INTEGER PRIMARY KEY, name TEXT, target TEXT);
       CREATE TABLE IF NOT EXISTS agents (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, role TEXT,
         specialty TEXT, model TEXT, avatar INTEGER, enabled INTEGER, dailyLimit INTEGER);
+      CREATE TABLE IF NOT EXISTS devices (
+        id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, kind TEXT NOT NULL,
+        digest TEXT UNIQUE NOT NULL, lastSeen INTEGER NOT NULL, installed INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, notes TEXT DEFAULT '', priority TEXT,
         spaceId INTEGER REFERENCES spaces, agentId INTEGER REFERENCES agents, goalId INTEGER REFERENCES goals,
@@ -62,6 +66,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS by_task_event ON activity(taskId);
       CREATE INDEX IF NOT EXISTS by_task_run ON runs(taskId);`)
     this.transaction(() => {
+      // Preserve existing workspaces. A null destination belongs to this server.
+      if (!this.one("SELECT 1 FROM pragma_table_info('tasks') WHERE name='deviceId'"))
+        this.db.exec('ALTER TABLE tasks ADD COLUMN deviceId INTEGER REFERENCES devices')
+      this.db.exec('CREATE INDEX IF NOT EXISTS by_device ON tasks(deviceId,status,retryAt)')
       if (!this.one('SELECT id FROM preferences')) {
         this.run('INSERT INTO preferences VALUES(1,?)', JSON.stringify(defaults))
         seed(this, examples)
@@ -184,6 +192,7 @@ export class Store {
       goals,
       usage,
       settings: this.settings(),
+      devices: this.all<Device>('SELECT id,name,kind,lastSeen,installed FROM devices ORDER BY name'),
       spaces: this.all<Space>('SELECT * FROM spaces ORDER BY id'),
       activity: this.all<Activity>(
         activitySelect + ' WHERE e.agentId IS NOT NULL ORDER BY at DESC, e.id DESC LIMIT 7',

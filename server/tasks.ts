@@ -14,6 +14,7 @@ import { dueOrder, priorityOrder, Problem, Store, taskSelect } from './store.ts'
 const id = z.number().int().positive()
 export const taskInput = z
   .object({
+    deviceId: id.nullable().default(null),
     title: z.string().trim().min(1).max(180),
     notes: z.string().max(50000).default(''),
     priority: z.enum(priorities).default('Medium'),
@@ -39,6 +40,7 @@ export const listOptions = z.object({
 const filters = listOptions.extend({
   status: z.string().optional(),
   space: z.coerce.number().optional(),
+  device: z.coerce.number().int().min(0).optional(),
   goal: z.coerce.number().optional(),
   agent: z.coerce.number().optional(),
   day: z.iso.date().optional(),
@@ -57,6 +59,8 @@ export function taskScope(query: unknown) {
   }
   if (options.q) add("instr(lower(t.title||' '||t.notes||' '||coalesce(a.name,'')),lower(?))", options.q)
   if (options.space) add('t.spaceId=?', options.space)
+  if (options.device === 0) add('t.deviceId IS NULL')
+  if (options.device) add('t.deviceId=?', options.device)
   if (options.goal) add('t.goalId=?', options.goal)
   if (options.agent) add('t.agentId=?', options.agent)
   if (options.agent === 0) add('t.agentId IS NULL')
@@ -89,7 +93,17 @@ export function taskList(store: Store, query: unknown) {
   return { items, total }
 }
 
+export function validateRoute(db: Store, task: Pick<TaskInput, 'deviceId' | 'agentId' | 'cloud'>) {
+  if (!task.deviceId) return
+  if (
+    task.cloud ||
+    (task.agentId && !db.one("SELECT 1 FROM agents WHERE id=? AND model='local'", task.agentId))
+  )
+    throw new Problem('Choose a Local Qwen agent or work manually on this device.')
+}
+
 export function createTask(db: Store, input: TaskInput, previous: number | null = null) {
+  validateRoute(db, input)
   const now = Date.now()
   const id = db.insert('tasks', { ...input, previous, created: now, updated: now })
   db.log(id, null, 'Created “' + input.title + '”')
@@ -164,9 +178,11 @@ export function applyActions(db: Store, batch: Batch) {
       switch (action) {
         case 'run':
           if (!task.agentId) throw new Problem('Assign an agent first.')
+          validateRoute(db, task)
           changes.status = 'queued'
           changes.attempts = 0
-          event = 'Queued for ' + task.agentName
+          event =
+            'Queued for ' + task.agentName + (task.deviceName ? ' on ' + task.deviceName : ' on the server')
           break
         case 'start':
           changes.status = 'progress'
@@ -183,6 +199,7 @@ export function applyActions(db: Store, batch: Batch) {
           break
         }
         case 'assign':
+          validateRoute(db, { deviceId: task.deviceId, agentId: batch.agentId ?? null, cloud: 0 })
           changes.agentId = batch.agentId ?? null
           changes.cloud = 0
           changes.status = 'todo'

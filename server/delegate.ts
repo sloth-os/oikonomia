@@ -12,7 +12,7 @@ export const delegationInput = z.object({
   hash: z.string().optional(),
 })
 type Input = z.infer<typeof delegationInput>
-type Candidate = Pick<Task, 'id' | 'title' | 'scenario' | 'version'>
+type Candidate = Pick<Task, 'id' | 'title' | 'scenario' | 'version' | 'deviceId'>
 type Member = Pick<Agent, 'name' | 'id' | 'model' | 'specialty'> & { capacity: number }
 
 // Use one round-robin pool per specialty, starting with the least loaded member.
@@ -23,6 +23,8 @@ function pool() {
   return {
     agents,
     take() {
+      // A Qwen agent can be in both the server and device pools.
+      while (agents[cursor]?.capacity === 0) cursor++
       const agent = agents[cursor++]
       if (!agent) return
       if (--agent.capacity > 0) agents.push(agent)
@@ -34,7 +36,7 @@ function pool() {
 export function delegate(db: Store, input: Input, ready: Record<Provider, boolean>): MatchPlan {
   const { where, values, sort } = taskScope({ ...input.filter, sort: 'priority' })
   const tasks = db.all<Candidate>(
-    `SELECT t.id,t.title,t.scenario,t.version FROM tasks t
+    `SELECT t.id,t.title,t.scenario,t.version,t.deviceId FROM tasks t
     LEFT JOIN agents a ON t.agentId=a.id ${where} AND t.status='todo' AND t.agentId IS NULL
     ORDER BY ${sort},t.id`,
     ...values,
@@ -49,15 +51,20 @@ export function delegate(db: Store, input: Input, ready: Record<Provider, boolea
   )
   const groups = new Map<string, ReturnType<typeof pool>>()
   for (const agent of agents) {
-    if (agent.capacity < 1 || !ready[agent.model]) continue
-    if (!groups.has(agent.specialty)) groups.set(agent.specialty, pool())
-    groups.get(agent.specialty)!.agents.push(agent)
+    if (agent.capacity < 1) continue
+    function include(key: string) {
+      if (!groups.has(key)) groups.set(key, pool())
+      groups.get(key)!.agents.push(agent)
+    }
+    if (ready[agent.model]) include(agent.specialty)
+    if (agent.model === 'local') include('device-' + agent.specialty)
   }
 
   const matches: { task: Candidate; agent: Member }[] = []
   const hash = createHash('sha256')
   for (const task of tasks) {
-    const agent = groups.get(task.scenario)?.take() || groups.get('General')?.take()
+    const prefix = task.deviceId ? 'device-' : ''
+    const agent = groups.get(prefix + task.scenario)?.take() || groups.get(prefix + 'General')?.take()
     if (!agent) continue
     matches.push({ task, agent })
     hash.update(JSON.stringify([task.id, task.version, agent.id, agent.model, agent.name]))
